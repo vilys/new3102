@@ -15,6 +15,7 @@ selfcheck.py — 腳本自身的回歸檢查（檢查代碼，不檢查報告）
   6. 文件講「預設網格」時必須寫出 --help 實際印的數字
      （2026-11 曾把 CLI 的 3×2 寫成 6×5，那是函式預設不是 CLI 預設）
   7. 冷卻期掃描真的印出 len(stops)×len(targets) 格，且不再給死路提示
+  8. 數值參數的非法、空值、缺值與非有限值回 exit 2 並印下一步，不印半份結果
 
 用法:
     python scripts/selfcheck.py            # 全部通過 exit 0，否則 exit 1
@@ -356,6 +357,56 @@ def check_cli_grids():
     return problems, checked
 
 
+def check_bad_numeric_args():
+    """五個數值參數的非法、空值、缺值與非有限值必須 exit 2，不得印半份結果。"""
+    cases = [
+        ("--cooldown=abc", "--cooldown"),
+        ("--cooldown=", "--cooldown"),
+        ("--cooldown", "--cooldown"),
+        ("--stops=-9,x", "--stops"),
+        ("--stops=", "--stops"),
+        ("--stops", "--stops"),
+        ("--stops=-9,nan", "--stops"),
+        ("--targets=10,x", "--targets"),
+        ("--targets=", "--targets"),
+        ("--targets", "--targets"),
+        ("--targets=10,inf", "--targets"),
+        ("--cost=x", "--cost"),
+        ("--cost=", "--cost"),
+        ("--cost", "--cost"),
+        ("--cost=nan", "--cost"),
+        ("--cooldown-sweep=5,x", "--cooldown-sweep"),
+        ("--cooldown-sweep=", "--cooldown-sweep"),
+        ("--cooldown-sweep", "--cooldown-sweep"),
+    ]
+    fd, path = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    problems, checked = [], 0
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(_synth_rows(), fh)
+        for value, name in cases:
+            checked += 1
+            r = _run_event_cli(path, [value])
+            output = r.stdout + r.stderr
+            if r.returncode != 2:
+                problems.append(f"{value} exit {r.returncode}（應為 2）")
+            if r.stdout.strip():
+                problems.append(f"{value} 印出部分分析結果（stdout 應為空）")
+            if "Traceback" in output:
+                problems.append(f"{value} 產生 traceback")
+            if name not in output:
+                problems.append(f"{value} 未在訊息中標明參數")
+            if "下一步" not in r.stderr:
+                problems.append(f"{value} 未印下一步")
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    return problems, checked
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     setup_console()
@@ -378,6 +429,7 @@ def main(argv=None):
         ("Markdown 引用的 repo 檔案都存在", check_md_file_refs),
         ("文件預設網格與 --help 一致", check_doc_defaults),
         ("冷卻期掃描格數與提示有效", check_cli_grids),
+        ("數值參數非法輸入皆 exit 2 且無 traceback", check_bad_numeric_args),
     ]
     failed = 0
     for label, fn in groups:
