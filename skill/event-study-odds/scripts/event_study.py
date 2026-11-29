@@ -18,6 +18,7 @@ import:
 """
 
 import json
+import math
 import os
 import statistics as st
 import sys
@@ -524,17 +525,27 @@ def _validate_kinds(kinds):
 
 
 def _opt(args, name, default=None):
-    """取 --name=value 或 --name value。"""
+    """取 --name=value 或 --name value；旗標存在但缺值時回空字串。"""
     for i, a in enumerate(args):
         if a.startswith(name + "="):
             return a.split("=", 1)[1]
-        if a == name and i + 1 < len(args) and not args[i + 1].startswith("--"):
-            return args[i + 1]
+        if a == name:
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                return args[i + 1]
+            return ""
     return default
 
 
 def _has(args, name):
     return any(a == name or a.startswith(name + "=") for a in args)
+
+
+def _bad_numeric(name, value, expected):
+    """印出數值參數錯誤並回傳 CLI 的 exit 2。"""
+    print(f"錯誤：{name} 需要{expected}，收到 {value!r}。\n"
+          f"  下一步：修正 {name} 後重跑；可用 --help 查看格式。",
+          file=sys.stderr)
+    return 2
 
 
 def _print_matrix(rows, I, k, stops, targets, cost, H=20, cooldown=10):
@@ -721,22 +732,56 @@ def _cli(argv):
     ev_arg = _opt(args, "--events")
     if ev_arg:
         kinds = [x.strip() for x in ev_arg.split(",")]
-    # 在「任何計算之前」過濾未知代碼。舊版只守矩陣那一條路徑，
-    # summary_table 更早跑，打錯字會直接 KeyError traceback。
+    # 未知代碼與數值參數都在任何計算之前檢查，避免壞輸入印出半份結果。
     kinds = _validate_kinds(kinds)
     if not kinds and ev_arg:
         return 2
 
-    cd = int(_opt(args, "--cooldown", "10"))
-    summary_table(rows, I, kinds, cooldown=cd, show_years=("--years" in args))
+    cd_raw = _opt(args, "--cooldown", "10")
+    try:
+        cd = int(cd_raw)
+    except ValueError:
+        return _bad_numeric("--cooldown", cd_raw, "整數，例如 10")
 
-    stops, targets, cost = DEFAULT_STOPS, DEFAULT_TARGETS, DEFAULT_COST
-    if _opt(args, "--stops"):
-        stops = tuple(float(x) for x in _opt(args, "--stops").split(","))
-    if _opt(args, "--targets"):
-        targets = tuple(float(x) for x in _opt(args, "--targets").split(","))
-    if _opt(args, "--cost"):
-        cost = float(_opt(args, "--cost"))
+    stops_raw = _opt(args, "--stops")
+    stops = DEFAULT_STOPS
+    if _has(args, "--stops"):
+        try:
+            stops = tuple(float(x) for x in stops_raw.split(","))
+            if not all(math.isfinite(x) for x in stops):
+                raise ValueError
+        except ValueError:
+            return _bad_numeric("--stops", stops_raw, "逗號分隔的有限數字，例如 -9,-12,-15")
+
+    targets_raw = _opt(args, "--targets")
+    targets = DEFAULT_TARGETS
+    if _has(args, "--targets"):
+        try:
+            targets = tuple(float(x) for x in targets_raw.split(","))
+            if not all(math.isfinite(x) for x in targets):
+                raise ValueError
+        except ValueError:
+            return _bad_numeric("--targets", targets_raw, "逗號分隔的有限數字，例如 10,15,20")
+
+    cost_raw = _opt(args, "--cost")
+    cost = DEFAULT_COST
+    if _has(args, "--cost"):
+        try:
+            cost = float(cost_raw)
+            if not math.isfinite(cost):
+                raise ValueError
+        except ValueError:
+            return _bad_numeric("--cost", cost_raw, "有限數字，例如 0.75")
+
+    sweep_raw = _opt(args, "--cooldown-sweep")
+    cds = None
+    if _has(args, "--cooldown-sweep"):
+        try:
+            cds = [int(x) for x in sweep_raw.split(",")]
+        except ValueError:
+            return _bad_numeric("--cooldown-sweep", sweep_raw, "逗號分隔的整數，例如 5,10,20")
+
+    summary_table(rows, I, kinds, cooldown=cd, show_years=("--years" in args))
 
     mv = _opt(args, "--matrix-events") or _opt(args, "--matrix")
     if mv:
@@ -750,9 +795,7 @@ def _cli(argv):
     for k in matrix_kinds:
         _print_matrix(rows, I, k, stops, targets, cost, cooldown=cd)
 
-    sweep = _opt(args, "--cooldown-sweep")
-    if sweep:
-        cds = [int(x) for x in sweep.split(",")]
+    if cds:
         for k in matrix_kinds:
             if k in EVENT_SPECS:
                 _cooldown_sweep(rows, I, k, cds, stops, targets, cost)
