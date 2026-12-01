@@ -19,6 +19,23 @@
 
 ---
 
+## 2026-11-29　第六輪：數值參數防護與 CI
+
+### 修復（程式）
+
+- **G1 數值參數不再裸 traceback 或靜默使用預設值**：`event_study.py` 在任何計算前驗證 `--cooldown`、`--stops`、`--targets`、`--cost`、`--cooldown-sweep`；非法、空值、缺值與 `nan/inf` 一律印出參數名與下一步、回 exit 2，且不輸出半份分析結果。修正原先違反 README exit code 契約、以及空值悄悄回落預設值的問題。
+- **G2 回歸固化五個參數的邊界**：`selfcheck.py` 新增 18 個案例，涵蓋非法字串、空值、缺值與非有限值，並斷言 exit 2、無 traceback、stdout 為空、訊息含參數名與「下一步」。
+
+### CI
+
+- **G3 多版本 Python 自檢**：新增 `.github/workflows/selfcheck.yml`，在 push 與 pull request 以 Python 3.10／3.12／3.13 執行 selfcheck；workflow 權限限縮為 `contents: read`。PR #1 的 6 個 checks 與 merge 後 main 的 3 個 checks 皆通過。
+
+### 追蹤
+
+- PR #1；修正 commit `86e9d3a`，merge commit `f18b88f`。
+
+---
+
 ## 2026-11-13　第五輪：把「文件宣稱」納入自檢
 
 ### 修復（程式）
